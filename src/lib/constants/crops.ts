@@ -14,5 +14,6 @@ export const STANDARD_CROPS = [
   'Kangkung',
   'Kemangi',
   'Kenikir',
+  'Jagung',
   'Lainnya',
 ] as const

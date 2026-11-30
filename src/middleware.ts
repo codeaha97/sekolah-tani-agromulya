@@ -29,6 +29,11 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname
 
+  // Izinkan endpoint cron sync-prices melewati redirect login (keamanan ditangani via CRON_SECRET di route)
+  if (pathname.startsWith('/api/sync-prices')) {
+    return supabaseResponse
+  }
+
   const isLandingPage = pathname === '/'
   const isAuthPage =
     pathname.startsWith('/login') ||
