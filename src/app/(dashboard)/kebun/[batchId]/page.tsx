@@ -6,7 +6,6 @@ import { GrowthChart } from '@/components/kebun/GrowthChart'
 import { QuickLogDrawer } from '@/components/kebun/QuickLogDrawer'
 import { SopChecklistCard } from '@/components/kebun/SopChecklistCard'
 import { DeleteBatchButton } from '@/components/kebun/DeleteBatchButton'
-import MentorLogActions from '@/components/kebun/MentorLogActions'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -18,13 +17,29 @@ import {
   Calendar,
   MapPin,
   UserCheck,
-  ExternalLink,
   ClipboardList,
 } from 'lucide-react'
 import { MonitoringLogCard } from '@/components/kebun/MonitoringLogCard'
 
 const formatRp = (val: number) =>
   new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val)
+
+const getTodayWIB = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+
+const calcHst = (plantingDateStr: string, targetDateStr: string) => {
+  const [py, pm, pd] = plantingDateStr.slice(0, 10).split('-').map(Number)
+  const [ty, tm, td] = targetDateStr.slice(0, 10).split('-').map(Number)
+  if (!py || !pm || !pd || !ty || !tm || !td) return 0
+  const startUtc = Date.UTC(py, pm - 1, pd)
+  const endUtc = Date.UTC(ty, tm - 1, td)
+  return Math.max(0, Math.floor((endUtc - startUtc) / (1000 * 60 * 60 * 24)))
+}
 
 export default async function BatchDetailPage({ params }: { params: Promise<{ batchId: string }> }) {
   await connection()
@@ -51,6 +66,7 @@ export default async function BatchDetailPage({ params }: { params: Promise<{ ba
     .select('*, recorder:recorded_by(full_name)')
     .eq('batch_id', batchId)
     .order('hst', { ascending: true })
+    .order('created_at', { ascending: true })
 
   const { data: sopSteps } = await supabase
     .from('batch_sop_progress')
@@ -82,10 +98,8 @@ export default async function BatchDetailPage({ params }: { params: Promise<{ ba
     currentUserProfile.farm_group === batch.farm_group
   const canEdit = isSameGroup || isAdmin
 
-  const currentHst = Math.max(
-    0,
-    Math.floor((Date.now() - new Date(batch.planting_date).getTime()) / (1000 * 60 * 60 * 24))
-  )
+  const todayWIB = getTodayWIB()
+  const currentHst = calcHst(batch.planting_date, todayWIB)
 
   return (
     <div className="space-y-5">
@@ -141,6 +155,7 @@ export default async function BatchDetailPage({ params }: { params: Promise<{ ba
                 batchId={batch.batch_id}
                 currentAlive={batch.current_alive_count}
                 currentHst={currentHst}
+                plantingDate={batch.planting_date}
               />
               <DeleteBatchButton batchId={batch.batch_id} redirectAfter />
             </div>
@@ -245,6 +260,7 @@ export default async function BatchDetailPage({ params }: { params: Promise<{ ba
                   log={log}
                   canEdit={canEdit}
                   isAdmin={isAdmin}
+                  plantingDate={batch.planting_date}
                 />
               ))}
           </div>

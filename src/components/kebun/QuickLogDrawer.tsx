@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -12,19 +12,46 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PlusCircle, Camera, ClipboardCheck, AlertCircle, X, Image as ImageIcon } from 'lucide-react'
+import { PlusCircle, Camera, ClipboardCheck, AlertCircle, X, Image as ImageIcon, Calendar } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
+
+const getTodayWIB = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+
+const calcHst = (plantingDateStr: string | undefined, targetDateStr: string, fallbackHst: number) => {
+  if (!plantingDateStr || !targetDateStr) return fallbackHst
+  const [py, pm, pd] = plantingDateStr.slice(0, 10).split('-').map(Number)
+  const [ty, tm, td] = targetDateStr.slice(0, 10).split('-').map(Number)
+  if (!py || !pm || !pd || !ty || !tm || !td) return fallbackHst
+  const startUtc = Date.UTC(py, pm - 1, pd)
+  const endUtc = Date.UTC(ty, tm - 1, td)
+  return Math.max(0, Math.floor((endUtc - startUtc) / (1000 * 60 * 60 * 24)))
+}
 
 interface QuickLogDrawerProps {
   batchId: string
   currentAlive: number
   currentHst: number
+  plantingDate?: string
 }
 
-export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDrawerProps) {
+export function QuickLogDrawer({
+  batchId,
+  currentAlive,
+  currentHst,
+  plantingDate,
+}: QuickLogDrawerProps) {
+  const todayStr = getTodayWIB()
+
   const [open, setOpen] = useState(false)
+  const [recordedDate, setRecordedDate] = useState(todayStr)
   const [aliveCount, setAliveCount] = useState(currentAlive)
   const [heightCm, setHeightCm] = useState('')
   const [soilPh, setSoilPh] = useState('6.5')
@@ -37,6 +64,11 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
 
   const supabase = createClient()
   const router = useRouter()
+
+  const computedHst = useMemo(
+    () => calcHst(plantingDate, recordedDate, currentHst),
+    [plantingDate, recordedDate, currentHst]
+  )
 
   const deadDiff = Math.max(0, currentAlive - aliveCount)
 
@@ -64,7 +96,8 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
 
     const { error: insertError } = await supabase.from('monitoring_logs').insert({
       batch_id: batchId,
-      hst: currentHst,
+      recorded_date: recordedDate,
+      hst: computedHst,
       alive_count: aliveCount,
       dead_count: deadDiff,
       avg_height_cm: parseFloat(heightCm) || 0,
@@ -82,6 +115,7 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
     }
 
     setOpen(false)
+    setRecordedDate(getTodayWIB())
     setHeightCm('')
     setTreatment('')
     setPestNotes('')
@@ -96,7 +130,10 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
       onOpenChange={(val) => {
         setOpen(val)
         setErrorMsg('')
-        if (val) setAliveCount(currentAlive)
+        if (val) {
+          setAliveCount(currentAlive)
+          setRecordedDate(getTodayWIB())
+        }
       }}
     >
       <DialogTrigger
@@ -114,7 +151,7 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
             <ClipboardCheck className="w-5 h-5" />
           </div>
           <DialogTitle className="text-lg font-bold text-stone-900">
-            Log Monitoring Lapangan (HST {currentHst})
+            Log Monitoring Lapangan (HST {computedHst})
           </DialogTitle>
           <DialogDescription className="text-xs text-stone-500">
             Rekam parameter pertumbuhan, pH tanah, aplikasi POC/pestisida nabati, dan foto tanaman.
@@ -128,6 +165,27 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
               <span>{errorMsg}</span>
             </div>
           )}
+
+          {/* Pemilih Tanggal Pengamatan & Indikator HST Otomatis */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-emerald-700" /> Tanggal Pengamatan
+              </Label>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                Terhitung: HST {computedHst}
+              </span>
+            </div>
+            <Input
+              type="date"
+              min={plantingDate ? plantingDate.slice(0, 10) : undefined}
+              max={todayStr}
+              value={recordedDate}
+              onChange={(e) => setRecordedDate(e.target.value)}
+              className="rounded-lg h-10 tabular-nums"
+              required
+            />
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -238,7 +296,6 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
                 <input
                   type="file"
                   accept="image/*"
-                  capture="environment"
                   onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
                   className="hidden"
                 />
@@ -251,7 +308,7 @@ export function QuickLogDrawer({ batchId, currentAlive, currentHst }: QuickLogDr
             disabled={loading}
             className="w-full h-10 rounded-lg bg-emerald-700 hover:bg-emerald-800 font-semibold"
           >
-            {loading ? 'Mengunggah & Menyimpan...' : 'Simpan Log Hari Ini'}
+            {loading ? 'Mengunggah & Menyimpan...' : `Simpan Log (${recordedDate})`}
           </Button>
         </form>
       </DialogContent>

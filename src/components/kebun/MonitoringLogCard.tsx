@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,10 +19,29 @@ import {
   ClipboardEdit,
   AlertCircle,
   Check,
+  Calendar,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import MentorLogActions from '@/components/kebun/MentorLogActions'
+
+const getTodayWIB = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+
+const calcHst = (plantingDateStr: string | undefined, targetDateStr: string, fallbackHst: number) => {
+  if (!plantingDateStr || !targetDateStr) return fallbackHst
+  const [py, pm, pd] = plantingDateStr.slice(0, 10).split('-').map(Number)
+  const [ty, tm, td] = targetDateStr.slice(0, 10).split('-').map(Number)
+  if (!py || !pm || !pd || !ty || !tm || !td) return fallbackHst
+  const startUtc = Date.UTC(py, pm - 1, pd)
+  const endUtc = Date.UTC(ty, tm - 1, td)
+  return Math.max(0, Math.floor((endUtc - startUtc) / (1000 * 60 * 60 * 24)))
+}
 
 export interface MonitoringLogItem {
   id: string
@@ -45,11 +64,18 @@ interface MonitoringLogCardProps {
   log: MonitoringLogItem
   canEdit: boolean
   isAdmin: boolean
+  plantingDate?: string
 }
 
-export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardProps) {
+export function MonitoringLogCard({
+  log,
+  canEdit,
+  isAdmin,
+  plantingDate,
+}: MonitoringLogCardProps) {
   const supabase = createClient()
   const router = useRouter()
+  const todayStr = getTodayWIB()
 
   // State Swipe Gesture Mobile
   const [swipeOffset, setSwipeOffset] = useState(0)
@@ -60,6 +86,7 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
 
   // State Dialog Edit Log
   const [editOpen, setEditOpen] = useState(false)
+  const [recordedDate, setRecordedDate] = useState(log.recorded_date?.slice(0, 10) || todayStr)
   const [aliveCount, setAliveCount] = useState(String(log.alive_count))
   const [heightCm, setHeightCm] = useState(String(log.avg_height_cm))
   const [soilPh, setSoilPh] = useState(String(log.soil_ph))
@@ -75,6 +102,11 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
 
   const ACTION_WIDTH = 88
 
+  const editedHst = useMemo(
+    () => calcHst(plantingDate, recordedDate, log.hst),
+    [plantingDate, recordedDate, log.hst]
+  )
+
   const handleTouchStart = (e: React.TouchEvent) => {
     if (!canEdit) return
     touchStartX.current = e.touches[0].clientX
@@ -88,14 +120,12 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
     const dx = e.touches[0].clientX - touchStartX.current
     const dy = e.touches[0].clientY - touchStartY.current
 
-    // Abaikan jika pengguna sedang menggulir halaman ke atas/bawah
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dx) < 12) return
 
     if (Math.abs(dx) > 8) {
       hasMoved.current = true
     }
 
-    // Batasi geseran hanya ke kiri (-ACTION_WIDTH s/d 0)
     const base = swipeOffset === -ACTION_WIDTH ? -ACTION_WIDTH : 0
     const nextOffset = Math.max(-ACTION_WIDTH, Math.min(0, base + dx))
     setSwipeOffset(nextOffset)
@@ -116,7 +146,6 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
 
   const handleCardTap = (e: React.MouseEvent) => {
     if (!canEdit) return
-    // Jangan buka modal jika sedang menggeser, atau menekan tombol/tautan di dalam kartu
     if (hasMoved.current) return
     const target = e.target as HTMLElement
     if (target.closest('button') || target.closest('a') || target.closest('input')) return
@@ -130,6 +159,7 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
   }
 
   const openEditModal = () => {
+    setRecordedDate(log.recorded_date?.slice(0, 10) || todayStr)
     setAliveCount(String(log.alive_count))
     setHeightCm(String(log.avg_height_cm))
     setSoilPh(String(log.soil_ph))
@@ -148,6 +178,8 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
     const { error } = await supabase
       .from('monitoring_logs')
       .update({
+        recorded_date: recordedDate,
+        hst: editedHst,
         alive_count: Number(aliveCount),
         avg_height_cm: parseFloat(heightCm) || 0,
         soil_ph: parseFloat(soilPh) || 6.5,
@@ -244,7 +276,7 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
                 </p>
               </div>
 
-              {/* Tombol Cepat untuk Desktop (Mobile cukup Tap / Swipe) */}
+              {/* Tombol Cepat untuk Desktop */}
               {canEdit && (
                 <div className="hidden sm:flex items-center gap-1">
                   <button
@@ -325,24 +357,23 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
               </div>
             )}
 
-            {/* Kontrol Arahan Mentor (Khusus Admin / Mentor) */}
             {isAdmin && <MentorLogActions logId={log.id} initialFeedback={log.mentor_feedback} />}
           </div>
         </div>
       </div>
 
-      {/* DIALOG EDIT LOG PENGAMATAN (Terbuka saat Tap Kartu) */}
+      {/* DIALOG EDIT LOG PENGAMATAN */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="max-w-md rounded-2xl p-5 sm:p-6">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-6">
           <DialogHeader className="space-y-1.5 text-left">
             <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-1">
               <ClipboardEdit className="w-5 h-5" />
             </div>
             <DialogTitle className="text-lg font-bold text-stone-900">
-              Edit Pengamatan (HST {log.hst})
+              Edit Pengamatan (HST {editedHst})
             </DialogTitle>
             <DialogDescription className="text-xs text-stone-500">
-              Perbarui data populasi, tinggi batang, pH tanah, atau catatan lapangan tanggal {log.recorded_date}.
+              Perbarui tanggal pencatatan, populasi, tinggi batang, pH tanah, atau catatan lapangan.
             </DialogDescription>
           </DialogHeader>
 
@@ -353,6 +384,26 @@ export function MonitoringLogCard({ log, canEdit, isAdmin }: MonitoringLogCardPr
                 <span>{errorMsg}</span>
               </div>
             )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-600" /> Tanggal Pengamatan
+                </Label>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                  HST {editedHst}
+                </span>
+              </div>
+              <Input
+                type="date"
+                min={plantingDate ? plantingDate.slice(0, 10) : undefined}
+                max={todayStr}
+                value={recordedDate}
+                onChange={(e) => setRecordedDate(e.target.value)}
+                className="h-10 rounded-lg tabular-nums"
+                required
+              />
+            </div>
 
             <div className="grid grid-cols-3 gap-2.5">
               <div className="space-y-1.5">

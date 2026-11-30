@@ -18,6 +18,14 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 
+const getTodayWIB = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+
 interface AgendaItem {
   id: string
   batch_id: string
@@ -59,10 +67,7 @@ export default async function DashboardHomePage() {
     { data: teammates },
     { data: allProfiles },
     { data: rawGeneralExpenses },
-    { data: recentGrowthLogs },
-    { data: recentHarvestLogs },
-    { data: recentExpenseLogs },
-    { data: recentSopLogs },
+    { data: recentMonitoringLogs },
     { data: rawDiscussions },
     { data: modules },
   ] = await Promise.all([
@@ -85,32 +90,11 @@ export default async function DashboardHomePage() {
       : Promise.resolve({ data: [] }),
     isAdmin
       ? supabase
-          .from('growth_logs')
-          .select('batch_id, log_date')
-          .order('log_date', { ascending: false })
+          .from('monitoring_logs')
+          .select('batch_id, recorded_date')
+          .not('recorded_date', 'is', null)
+          .order('recorded_date', { ascending: false })
           .limit(300)
-      : Promise.resolve({ data: [] }),
-    isAdmin
-      ? supabase
-          .from('harvest_logs')
-          .select('batch_id, harvest_date')
-          .order('harvest_date', { ascending: false })
-          .limit(200)
-      : Promise.resolve({ data: [] }),
-    isAdmin
-      ? supabase
-          .from('expenses')
-          .select('batch_id, expense_date')
-          .not('batch_id', 'is', null)
-          .order('expense_date', { ascending: false })
-          .limit(200)
-      : Promise.resolve({ data: [] }),
-    isAdmin
-      ? supabase
-          .from('batch_sop_progress')
-          .select('batch_id, completed_at, target_date')
-          .eq('is_completed', true)
-          .limit(200)
       : Promise.resolve({ data: [] }),
     isAdmin
       ? supabase
@@ -193,23 +177,16 @@ export default async function DashboardHomePage() {
   )
   const moduleMap = new Map((modules || []).map((m: any) => [m.id, m.title]))
 
-  // Gabungkan tanggal aktivitas paling baru per batch dari log pertumbuhan, panen, biaya, dan SOP
+  // Ambil tanggal monitoring kondisi tanaman terbaru per batch dari monitoring_logs
   const latestLogByBatch: Record<string, string> = {}
-  const recordLatestDate = (batchId?: string | null, rawDate?: string | null) => {
-    if (!batchId || !rawDate) return
-    const dateOnly = String(rawDate).slice(0, 10)
+  ;(recentMonitoringLogs || []).forEach((log: any) => {
+    if (!log.batch_id || !log.recorded_date) return
+    const dateOnly = String(log.recorded_date).slice(0, 10)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) return
-    if (!latestLogByBatch[batchId] || dateOnly > latestLogByBatch[batchId]) {
-      latestLogByBatch[batchId] = dateOnly
+    if (!latestLogByBatch[log.batch_id] || dateOnly > latestLogByBatch[log.batch_id]) {
+      latestLogByBatch[log.batch_id] = dateOnly
     }
-  }
-
-  ;(recentGrowthLogs || []).forEach((log: any) => recordLatestDate(log.batch_id, log.log_date))
-  ;(recentHarvestLogs || []).forEach((log: any) => recordLatestDate(log.batch_id, log.harvest_date))
-  ;(recentExpenseLogs || []).forEach((log: any) => recordLatestDate(log.batch_id, log.expense_date))
-  ;(recentSopLogs || []).forEach((log: any) =>
-    recordLatestDate(log.batch_id, log.completed_at || log.target_date)
-  )
+  })
 
   const enrichedGeneralExpenses = (rawGeneralExpenses || []).map((exp: any) => {
     const owner = exp.user_id ? allProfilesMap.get(exp.user_id) : null
@@ -235,7 +212,6 @@ export default async function DashboardHomePage() {
     .filter((d: any) => {
       if (d.parent_id || mentorRepliedParentIds.has(d.id)) return false
       const author = allProfilesMap.get(d.user_id)
-      // Abaikan jika utas dibuat oleh mentor/admin sendiri
       return !['admin', 'mentor'].includes(author?.role || '')
     })
     .map((d: any) => {
@@ -248,8 +224,8 @@ export default async function DashboardHomePage() {
       }
     })
 
-  // Metrik khusus Peserta
-  const todayStr = new Date().toISOString().split('T')[0]
+  // Metrik khusus Peserta (menggunakan tanggal WIB)
+  const todayStr = getTodayWIB()
   const totalAlive = batches?.reduce((acc, b) => acc + (b.current_alive_count || 0), 0) || 0
   const totalInitial = batches?.reduce((acc, b) => acc + (b.initial_plant_count || 0), 0) || 0
   const survivalRate = totalInitial > 0 ? Math.round((totalAlive / totalInitial) * 100) : 100
