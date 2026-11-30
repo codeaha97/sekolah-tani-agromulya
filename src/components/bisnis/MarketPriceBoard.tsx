@@ -198,9 +198,10 @@ export function MarketPriceBoard({
       }
     })
     const available = Array.from(set)
-    return STANDARD_COMMODITIES.filter((c) => available.includes(c)).concat(
-      available.filter((c) => !(STANDARD_COMMODITIES as readonly string[]).includes(c)).sort()
-    )
+    const standardList: readonly string[] = STANDARD_COMMODITIES
+    const orderedStandard = standardList.filter((c) => available.includes(c))
+    const extraCustom = available.filter((c) => !standardList.includes(c)).sort()
+    return [...orderedStandard, ...extraCustom]
   }, [monthlyTrends])
 
   const activeCommodity = trendCommodities.includes(selectedChartCommodity)
