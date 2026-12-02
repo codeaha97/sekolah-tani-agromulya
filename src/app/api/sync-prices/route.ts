@@ -63,12 +63,11 @@ async function safeFetchJson(url: string) {
   const rawText = await res.text()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   if (rawText.trim().startsWith('<')) {
-    throw new Error('Respons berupa HTML, bukan JSON')
+    throw new Error('Respons berupa HTML (kemungkinan blokir WAF/Cloudflare pada IP server)')
   }
   return JSON.parse(rawText)
 }
 
-// Mengekstrak array item komoditas dari berbagai variasi struktur JSON Bapanas v2
 function extractCommodityItems(json: any): any[] {
   if (Array.isArray(json)) return json
   if (Array.isArray(json?.data)) return json.data
@@ -126,10 +125,16 @@ async function runPriceSync() {
 
   for (const target of TARGET_REGIONS) {
     try {
-      // Sesuaikan path endpoint jika berbeda dari hasil Network DevTools Anda
       const apiUrl = `https://api-panelhargav2.badanpangan.go.id/api/front/harga-pangan-informasi?province_id=${target.provinceId}&city_id=&level_harga_id=3`
       const json = await safeFetchJson(apiUrl)
       const items = extractCommodityItems(json)
+
+      if (items.length === 0) {
+        fetchErrors.push(`${target.regionName}: Array data kosong dari Bapanas`)
+        continue
+      }
+
+      let matchedInRegion = 0
 
       for (const item of items) {
         const rawName = String(
@@ -138,22 +143,18 @@ async function runPriceSync() {
         const standardName = normalizeCommodityName(rawName)
         if (!standardName) continue
 
-        const rawPrice = Number(
-          item?.today ??
-            item?.harga_sekarang ??
-            item?.price ??
-            item?.harga ??
-            item?.rata_rata ??
-            0
-        )
+        // Fallback ke harga kemarin/terakhir jika rilis siang hari ini belum masuk (masih 0)
+        const todayVal = Number(item?.today ?? item?.harga_sekarang ?? 0)
+        const yesterdayVal = Number(item?.yesterday ?? item?.harga_kemarin ?? 0)
+        const fallbackVal = Number(item?.price ?? item?.harga ?? item?.rata_rata ?? 0)
+
+        const rawPrice = todayVal > 0 ? todayVal : yesterdayVal > 0 ? yesterdayVal : fallbackVal
         if (!rawPrice || Number.isNaN(rawPrice) || rawPrice <= 0) continue
 
-        const yesterdayApiPrice = Number(
-          item?.yesterday ?? item?.harga_kemarin ?? item?.prev_price ?? 0
-        )
+        matchedInRegion++
         const dbPrevPrice = prevPriceMap.get(`${target.regionName}__${standardName}`) ?? null
         const resolvedPrevPrice =
-          yesterdayApiPrice > 0 ? yesterdayApiPrice : dbPrevPrice
+          todayVal > 0 && yesterdayVal > 0 ? yesterdayVal : dbPrevPrice
 
         rowsToUpsert.push({
           commodity_name: standardName,
@@ -166,19 +167,26 @@ async function runPriceSync() {
           updated_at: new Date().toISOString(),
         })
       }
+
+      if (matchedInRegion === 0) {
+        const sampleKeys = Object.keys(items[0] || {}).slice(0, 6).join(', ')
+        fetchErrors.push(
+          `${target.regionName}: ${items.length} item diterima tapi harga masih 0 / key berbeda (${sampleKeys})`
+        )
+      }
     } catch (err: any) {
       fetchErrors.push(`${target.regionName}: ${err?.message || 'Gagal koneksi'}`)
     }
   }
 
   if (rowsToUpsert.length === 0) {
+    const detailInfo = fetchErrors.length > 0 ? ` Detail: ${fetchErrors.join(' | ')}` : ''
     return {
       ok: false,
       status: 200,
       syncedDate: todayStr,
       count: 0,
-      message:
-        'Endpoint tidak mengembalikan item komoditas yang cocok (periksa path endpoint harga di DevTools).',
+      message: `Data harga Bapanas belum tersedia untuk ditarik.${detailInfo}`,
       details: fetchErrors,
     }
   }
